@@ -1,0 +1,9 @@
+numpy<2.0.0
+torch
+scikit-learn==1.4.2
+matplotlib
+seaborn
+psrs
+lightning
+cca-zoo==2.6.0
+umap-learn
