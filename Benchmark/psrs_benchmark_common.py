@@ -106,7 +106,7 @@ SAMPLE_MAX_PAIRS = None
 # package default, except the loss: the package default ("procrustes") diverges
 # to NaN on these BERT activations, which the package itself warns about, so we
 # use MSE - the loss the PSRS paper uses.
-PSRS_EPOCHS = 30
+PSRS_EPOCHS = 100
 PSRS_LOSS = "mse"
 
 # Fixed seed so repeated runs give the same distances.

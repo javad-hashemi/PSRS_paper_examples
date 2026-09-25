@@ -7,6 +7,7 @@ from CKA import CKA, CudaCKA
 from typing import Union
 from torch import nn
 import lightning.pytorch as pl
+from cca_zoo._base import _BaseModel
 from cca_zoo.deep import DCCA, architectures
 from cca_zoo.deep.data import NumpyDataset, check_dataset, get_dataloaders
 from sklearn.preprocessing import StandardScaler
@@ -15,6 +16,22 @@ from sklearn.model_selection import train_test_split
 # instantiate logger
 logger = logging.getLogger(__name__)
 logger.propagate = True
+
+
+# cca-zoo 2.6.0 calls BaseEstimator._get_tags(), which scikit-learn deprecated in 1.6 and removed in
+# 1.7. DCCA.score() fits a linear MCCA on the latent representations, so without this the scoring
+# step raises AttributeError on any environment newer than the scikit-learn 1.4.2 in requirements.
+# Restoring the pre-1.6 behaviour: collect _more_tags() down the MRO.
+if not hasattr(_BaseModel, "_get_tags"):
+    def _get_tags(self):
+        tags = {}
+        for cls in reversed(type(self).__mro__):
+            more_tags = getattr(cls, "_more_tags", None)
+            if more_tags is not None:
+                tags.update(more_tags(self))
+        return tags
+
+    _BaseModel._get_tags = _get_tags
 
 
 
@@ -161,9 +178,10 @@ def calculate_kernel_cka(space_a, space_b, sigma=None):
 
 def calculate_dcca(space_a: np.ndarray, 
                    space_b: np.ndarray, 
-                   latent_dimensions: int, 
+                   latent_dimensions: int=None, 
                    epochs: int=100, 
-                   batch_size: int=1000):
+                   batch_size: int=1000,
+                   layer_sizes: list=None):
     """
     Calculate the Deep Canonical Correlation Analysis (DCCA) similarity between two spaces.
     Implementation adopted from https://github.com/jameschapman19/cca_zoo/tree/v2.3.7
@@ -172,14 +190,19 @@ def calculate_dcca(space_a: np.ndarray,
     Parameters:
     space_a (np.ndarray): First space to compare
     space_b (np.ndarray): Second space to compare
-    latent_dimensions (int): Number of latent dimensions to use for the CCA model
+    latent_dimensions (int, optional): Number of latent dimensions to use for the CCA model. Default is
+        None, which uses the size of the smaller space.
     epochs (int, optional): Number of epochs for training the CCA model. Default is 100.
     batch_size (int, optional): Batch size for training the CCA model. Default is 1000.
+    layer_sizes (list, optional): Hidden layer sizes of each encoder. Default is None (cca_zoo default).
     
     Returns:
     float: CCA similarity between the two spaces
     """
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
+
+    if latent_dimensions is None:
+        latent_dimensions = min(space_a.shape[1], space_b.shape[1])
 
     space_a_train, space_a_test, space_b_train, space_b_test = train_test_split(
         space_a, space_b, test_size=0.2, random_state=42
@@ -200,8 +223,10 @@ def calculate_dcca(space_a: np.ndarray,
     test_dataset = NumpyDataset([space_a_test, space_b_test])
     test_loader = get_dataloaders(test_dataset)
 
-    encoder_1 = architectures.Encoder(latent_dimensions=latent_dimensions, feature_size=space_a.shape[1])
-    encoder_2 = architectures.Encoder(latent_dimensions=latent_dimensions, feature_size=space_b.shape[1])
+    encoder_1 = architectures.Encoder(latent_dimensions=latent_dimensions, feature_size=space_a.shape[1],
+                                      layer_sizes=layer_sizes)
+    encoder_2 = architectures.Encoder(latent_dimensions=latent_dimensions, feature_size=space_b.shape[1],
+                                      layer_sizes=layer_sizes)
 
     # Initialize the DCCA model
     dcca_model = DCCA(latent_dimensions=latent_dimensions, encoders=[encoder_1, encoder_2])
